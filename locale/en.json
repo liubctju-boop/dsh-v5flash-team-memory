@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "V5Flash team memory",
-    "description": "Adds the read-only team_memory tool to the seven authorized V5Flash role sessions. It retrieves a role-scoped context pack or a task handoff through the installed memory-v1 client. It does not inject prompts automatically, write memory, acknowledge changes, or expose credentials to the model."
+    "description": "Adds the read-only team_memory tool to the seven authorized V5Flash role sessions. It retrieves context packs, task handoffs, memory lists/records/history, and checkpoints through the installed memory-v1 client. It does not inject prompts automatically, write memory, acknowledge changes, or expose credentials to the model."
   }
 }

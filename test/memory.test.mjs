@@ -83,6 +83,32 @@ test('validates arguments and builds exact read-only CLI arguments', () => {
   assert.ok(MODES.includes('resume'))
 })
 
+test('normalizes and maps the additional gateway read-only commands', () => {
+  const cases = [
+    [{ cmd: 'memory_list' }, { cmd: 'memory_list' }],
+    [{ cmd: 'memory_list', owner: 'lead', lifecycle: 'active' }, { cmd: 'memory_list', owner: 'lead', lifecycle: 'active' }],
+    [{ cmd: 'memory_get', key: 'lead:demo', version: 2 }, { cmd: 'memory_get', key: 'lead:demo', version: 2 }],
+    [{ cmd: 'memory_history', key: 'lead:demo' }, { cmd: 'memory_history', key: 'lead:demo' }],
+    [{ cmd: 'checkpoint_get', task_id: 4, version: 2 }, { cmd: 'checkpoint_get', task_id: 4, version: 2 }],
+  ]
+  for (const [input, expected] of cases) assert.deepEqual(normalizeArguments(input), expected)
+  assert.deepEqual(clientArguments({ cmd: 'memory_list', owner: 'lead', lifecycle: 'active' }),
+    ['memory', 'list', '--owner=lead', '--lifecycle=active'])
+  assert.deepEqual(clientArguments({ cmd: 'memory_get', key: 'lead:demo', version: 2 }),
+    ['memory', 'get', 'lead:demo', '--version=2'])
+  assert.deepEqual(clientArguments({ cmd: 'memory_history', key: 'lead:demo' }),
+    ['memory', 'history', 'lead:demo'])
+  assert.deepEqual(clientArguments({ cmd: 'checkpoint_get', task_id: 4, version: 2 }),
+    ['checkpoint', 'get', '--task-id=4', '--version=2'])
+  for (const invalid of [
+    { cmd: 'memory_list', lifecycle: 'weird' }, { cmd: 'memory_list', owner: '' },
+    { cmd: 'memory_list', task_id: 1 }, { cmd: 'memory_get' }, { cmd: 'memory_get', key: 'Bad Key' },
+    { cmd: 'memory_get', key: 'lead:demo', version: 0 }, { cmd: 'memory_history', key: 'lead:demo', version: 1 },
+    { cmd: 'checkpoint_get' }, { cmd: 'checkpoint_get', task_id: 0 },
+    { cmd: 'checkpoint_get', task_id: 1, mode: 'brief' },
+  ]) assert.equal(normalizeArguments(invalid), undefined)
+})
+
 test('accepts only a unique valid session-to-role map', () => {
   assert.deepEqual([...parseSessionRoles(SESSIONS)],
     Object.entries(SESSIONS).map(([role, session]) => [session, role]))
@@ -148,27 +174,61 @@ test('passes the real session to the CLI and verifies the returned role', async 
   }
 })
 
-test('never exposes subprocess stderr and distinguishes denied access', async () => {
+test('handles index, record, history, and checkpoint results without requiring a role on arrays', async () => {
+  const { root, clientPath } = fixture()
+  writeFileSync(clientPath, [
+    'import json, os, sys',
+    'a = sys.argv[1:]',
+    'if a[:2] == ["memory", "list"]:',
+    '    r = [{"key": "lead:demo", "version": 1}]',
+    'elif a[:2] == ["memory", "get"]:',
+    '    r = {"key": a[2], "version": 1, "owner": "lead"}',
+    'elif a[:2] == ["memory", "history"]:',
+    '    r = [{"key": a[2], "version": 1}]',
+    'elif a[:2] == ["checkpoint", "get"]:',
+    '    r = {"role": "lead", "task_id": int(a[2].split("=", 1)[1]), "version": 1}',
+    'else:',
+    '    r = {"role": "lead"}',
+    'print(json.dumps(r))',
+  ].join('\n'))
+  try {
+    const tool = createMemoryTool({ role: 'lead', sessionId: SESSIONS.lead, clientPath, pythonPath: PYTHON })
+    const exec = { agent: { id: SESSIONS.lead }, signal: new AbortController().signal }
+    assert.deepEqual(await tool.execute({ cmd: 'memory_list' }, exec), [{ key: 'lead:demo', version: 1 }])
+    assert.deepEqual(await tool.execute({ cmd: 'memory_get', key: 'lead:demo' }, exec),
+      { key: 'lead:demo', version: 1, owner: 'lead' })
+    assert.deepEqual(await tool.execute({ cmd: 'memory_history', key: 'lead:demo' }, exec),
+      [{ key: 'lead:demo', version: 1 }])
+    assert.deepEqual(await tool.execute({ cmd: 'checkpoint_get', task_id: 4 }, exec),
+      { role: 'lead', task_id: 4, version: 1 })
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('never exposes subprocess stderr and maps safe status messages', async () => {
   const { root, clientPath } = fixture()
   writeFileSync(clientPath, [
     'import os, sys',
-    'if os.environ.get("FAKE_DENY") == "1":',
-    '    print("secret-ish raw detail (403)", file=sys.stderr)',
+    'if os.environ.get("FAKE_STATUS") in ("403", "404", "409"):',
+    '    print("secret-ish raw detail (" + os.environ["FAKE_STATUS"] + ")", file=sys.stderr)',
     '    sys.exit(1)',
     'print("{\\"ok\\":false}")',
   ].join('\n'))
-  process.env.FAKE_DENY = '1'
   try {
     const tool = createMemoryTool({ role: 'lead', sessionId: SESSIONS.lead, clientPath, pythonPath: PYTHON })
-    await assert.rejects(tool.execute({ cmd: 'context' }, {
-      agent: { id: SESSIONS.lead }, signal: new AbortController().signal,
-    }), error => {
-      assert.match(error.message, /denied this request \(403\)/)
-      assert.doesNotMatch(error.message, /secret-ish/)
-      return true
-    })
+    for (const [status, message] of [
+      ['403', /denied this request \(403\)/], ['404', /not found \(404\)/], ['409', /conflict \(409\)/],
+    ]) {
+      process.env.FAKE_STATUS = status
+      await assert.rejects(tool.execute({ cmd: 'context' }, {
+        agent: { id: SESSIONS.lead }, signal: new AbortController().signal,
+      }), error => {
+        assert.match(error.message, message)
+        assert.doesNotMatch(error.message, /secret-ish/)
+        return true
+      })
+    }
   } finally {
-    delete process.env.FAKE_DENY
+    delete process.env.FAKE_STATUS
     rmSync(root, { recursive: true, force: true })
   }
 })

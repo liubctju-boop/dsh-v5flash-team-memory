@@ -1,6 +1,6 @@
 {
   "name": "dsh-v5flash-team-memory",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Read-only V5Flash team-memory tools for the seven authorized DSH role sessions.",
   "license": "MIT",
   "author": "liubctju-boop",
