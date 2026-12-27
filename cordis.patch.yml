@@ -1,0 +1,4 @@
+- insert:
+    - id: v5flash-team-memory
+      name: dsh-v5flash-team-memory
+      config: {}

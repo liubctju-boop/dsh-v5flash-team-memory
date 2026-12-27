@@ -1,0 +1,52 @@
+{
+  "name": "dsh-v5flash-team-memory",
+  "version": "1.0.0",
+  "description": "Read-only V5Flash team-memory tools for the seven authorized DSH role sessions.",
+  "license": "MIT",
+  "author": "liubctju-boop",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "v5flash",
+    "memory",
+    "context"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/liubctju-boop/dsh-v5flash-team-memory.git"
+  },
+  "homepage": "https://github.com/liubctju-boop/dsh-v5flash-team-memory#readme",
+  "bugs": {
+    "url": "https://github.com/liubctju-boop/dsh-v5flash-team-memory/issues"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "memory.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "test/*.mjs",
+    "test/github-actions.example.yml"
+  ],
+  "scripts": {
+    "test": "node --test test/memory.test.mjs"
+  },
+  "engines": {
+    "dsh": "^0.3.0-rc.5"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
