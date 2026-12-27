@@ -6,7 +6,7 @@
 
 ## 安装
 
-先在本地安装并验证可用的 V5Flash `memory-v1` 客户端（默认位于 `v5flash/memory-v1/team.py`）。插件本身没有额外依赖，DSH 版本要求 `^0.3.0-rc.5`。
+先在本地安装并验证可用的 V5Flash `memory-v1` 客户端（默认位于 `v5flash/memory-v1/team.py`）。插件本身没有额外依赖，DSH 版本要求 `^0.4.0-rc.1`。
 
 从 GitHub 源码安装（npm 暂未发布）：
 
@@ -68,7 +68,7 @@ ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --test test/memory.test.mjs
 
 ## 版本管理
 
-插件版本遵循语义化版本；Git 使用 `vX.Y.Z` 注解标签。当前版本是 `v1.1.0`，与 `package.json` 和 [CHANGELOG.md](CHANGELOG.md) 一致。
+插件版本遵循语义化版本；Git 使用 `vX.Y.Z` 注解标签。当前版本是 `v1.1.1`，与 `package.json` 和 [CHANGELOG.md](CHANGELOG.md) 一致。
 
 ## 许可证与收录
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1 — 2026-12-27
+
+- Add support for DSH `0.4.0-rc.1` after checking the 0.4.0 upgrade guides; no plugin API surface used by this plugin changed.
+
 ## 1.1.0 — 2026-12-27
 
 - Added read-only `memory_list`, `memory_get`, `memory_history`, and `checkpoint_get` operations.
