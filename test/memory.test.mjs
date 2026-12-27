@@ -20,6 +20,13 @@ const SESSIONS = {
   lead: 'session-aaaaaaaa-1111-4111-8111-aaaaaaaaaaa1',
   review: 'session-aaaaaaaa-1111-4111-8111-aaaaaaaaaaa2',
 }
+const CHECKPOINT_ITEM = {
+  objective: 'Finish the checkpoint write test',
+  completed: ['Read the task'],
+  constraints: ['Keep the existing task state'],
+  artifacts: ['evidence.md'],
+  next_action: 'Review the result',
+}
 
 function fixture() {
   const root = mkdtempSync(path.join(tmpdir(), 'v5flash-team-memory-'))
@@ -107,6 +114,69 @@ test('normalizes and maps the additional gateway read-only commands', () => {
     { cmd: 'checkpoint_get' }, { cmd: 'checkpoint_get', task_id: 0 },
     { cmd: 'checkpoint_get', task_id: 1, mode: 'brief' },
   ]) assert.equal(normalizeArguments(invalid), undefined)
+})
+
+test('validates checkpoint_save fields and maps its CLI arguments', () => {
+  const request = { cmd: 'checkpoint_save', task_id: 4, task_version: 2, version: 0, item: CHECKPOINT_ITEM }
+  assert.deepEqual(normalizeArguments(request), request)
+  assert.deepEqual(clientArguments(request), ['checkpoint', 'save', '--task-id=4', '--task-version=2', '--version=0'])
+  for (const invalid of [
+    { ...request, explain: true }, { ...request, task_version: 0 }, { ...request, version: -1 },
+    { ...request, item: { ...CHECKPOINT_ITEM, extra: true } },
+    { ...request, item: { ...CHECKPOINT_ITEM, objective: '  ' } },
+    { ...request, item: { ...CHECKPOINT_ITEM, completed: [1] } },
+    { ...request, item: { ...CHECKPOINT_ITEM, artifacts: [] } },
+    { cmd: 'checkpoint_save', task_id: 4, task_version: 2, item: CHECKPOINT_ITEM },
+  ]) assert.equal(normalizeArguments(invalid), undefined)
+})
+
+test('checkpoint_save is hidden and denied unless writeEnabled is true', async () => {
+  const { root, clientPath } = fixture()
+  try {
+    const readOnly = createMemoryTool({ role: 'lead', sessionId: SESSIONS.lead, clientPath, pythonPath: PYTHON })
+    const request = { cmd: 'checkpoint_save', task_id: 4, task_version: 2, version: 0, item: CHECKPOINT_ITEM }
+    assert.ok(!readOnly.parameters.properties.cmd.enum.includes('checkpoint_save'))
+    await assert.rejects(readOnly.execute(request, {
+      agent: { id: SESSIONS.lead }, signal: new AbortController().signal,
+    }), /writing is disabled/)
+    assert.equal(readOnly.isConcurrencySafe({ cmd: 'context' }), true)
+    assert.equal(readOnly.isConcurrencySafe(request), false)
+    const writeTool = createMemoryTool({ role: 'lead', sessionId: SESSIONS.lead, clientPath,
+      pythonPath: PYTHON, writeEnabled: true })
+    assert.ok(writeTool.parameters.properties.cmd.enum.includes('checkpoint_save'))
+    assert.equal(writeTool.isConcurrencySafe(request), false)
+    const agent = makeAgent(SESSIONS.lead)
+    const ctx = makeContext([agent])
+    mount(ctx, { clientPath, pythonPath: PYTHON, writeEnabled: true })
+    assert.ok(agent.tools[0].parameters.properties.cmd.enum.includes('checkpoint_save'))
+    ctx.dispose()
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('checkpoint_save sends its item via stdin and validates the returned version', async () => {
+  const { root, clientPath } = fixture()
+  writeFileSync(clientPath, [
+    'import json, sys',
+    'args = sys.argv[1:]',
+    'pairs = dict(x.split("=", 1) for x in args if "=" in x)',
+    'item = json.load(sys.stdin)',
+    'print(json.dumps({"role": "lead", "task_id": int(pairs["--task-id"]),',
+    '                   "version": int(pairs["--version"]) + 1,',
+    '                   "based_on_task_version": int(pairs["--task-version"]),',
+    '                   "objective": item["objective"]}))',
+  ].join('\n'))
+  try {
+    const tool = createMemoryTool({ role: 'lead', sessionId: SESSIONS.lead, clientPath,
+      pythonPath: PYTHON, writeEnabled: true })
+    const request = { cmd: 'checkpoint_save', task_id: 4, task_version: 2, version: 0, item: CHECKPOINT_ITEM }
+    const result = await tool.execute(request, {
+      agent: { id: SESSIONS.lead }, signal: new AbortController().signal,
+    })
+    assert.equal(result.role, 'lead')
+    assert.equal(result.version, 1)
+    assert.equal(result.based_on_task_version, 2)
+    assert.equal(result.objective, CHECKPOINT_ITEM.objective)
+  } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
 test('accepts only a unique valid session-to-role map', () => {
