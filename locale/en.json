@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "V5Flash team memory",
-    "description": "Adds team_memory to the seven authorized V5Flash role sessions. It reads context packs, task handoffs, memory lists/records/history, and checkpoints through the installed memory-v1 client. It is read-only by default; checkpoint_save is available only after writeEnabled is explicitly configured and the gateway grants checkpoint level. It does not inject prompts automatically, acknowledge changes, or expose credentials to the model."
+    "description": "Role-scoped team memory, read-only by default. Opt into task recall and allow selected roles to save checkpoints and propose experience drafts for human review. Never publishes or acknowledges changes automatically."
   }
 }

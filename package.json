@@ -1,7 +1,7 @@
 {
   "name": "dsh-v5flash-team-memory",
-  "version": "1.2.0",
-  "description": "V5Flash team-memory tools for the seven authorized DSH role sessions, read-only by default with opt-in checkpoint saving.",
+  "version": "1.3.0",
+  "description": "Role-scoped V5Flash memory with opt-in task recall, checkpoints and human-reviewed experience drafts.",
   "license": "MIT",
   "author": "liubctju-boop",
   "keywords": [
@@ -29,6 +29,7 @@
   "files": [
     "index.js",
     "memory.js",
+    "recall.js",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
@@ -39,7 +40,7 @@
     "test/github-actions.example.yml"
   ],
   "scripts": {
-    "test": "node --test test/memory.test.mjs"
+    "test": "node --test test/*.test.mjs"
   },
   "engines": {
     "dsh": "^0.4.0-rc.1"

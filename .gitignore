@@ -2,3 +2,16 @@ node_modules/
 .DS_Store
 *.log
 *.tgz
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+board/data/
+*.sqlite*
+*.key
+*.pem
+*.jsonl
+memory-grants*.json
+workflow.json
+activation-*.json

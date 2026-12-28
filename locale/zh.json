@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "V5Flash 团队记忆",
-    "description": "为七个已授权的 V5Flash 角色会话提供 team_memory 工具，经已安装的 memory-v1 客户端读取任务上下文、交接、记忆列表/正文/历史及检查点。默认只读；只有显式配置 writeEnabled 且网关授予 checkpoint 等级后，checkpoint_save 才可保存检查点。不自动注入提示，不确认已读，也不向模型暴露凭据。"
+    "description": "为绑定会话提供团队记忆。默认只读；可开启任务自动召回，按角色和网关权限保存阶段检查点及待人工审核的项目经验。不自动发布、不确认已读。"
   }
 }

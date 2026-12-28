@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>v5flash · 团队协作</title>
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <main id="gate">
+    <section class="login panel">
+      <div class="brand"><span class="logo" aria-hidden="true"></span>v5flash</div>
+      <h1>团队工作区</h1>
+      <p id="login-status" role="status">正在验证SSO 登录…</p>
+      <p id="login-error" class="alert" role="alert" hidden></p>
+      <button class="primary" id="enter" type="button" hidden>重新连接</button>
+      <p><a href="./" target="_blank" rel="noopener noreferrer">在新标签页登录SSO</a></p>
+      <noscript>请启用 JavaScript 后使用工作区。</noscript>
+    </section>
+  </main>
+  <div id="workspace" hidden>
+    <header>
+      <div class="top shell">
+        <div class="brand"><span class="logo" aria-hidden="true"></span>v5flash</div>
+        <nav aria-label="工作区">
+          <button data-tab="task" aria-current="page"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M7 3v14M13 3v14"/></svg>任务看板</button>
+          <button data-tab="library"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 5Q6 2 2 4v12q4-2 8 1 4-3 8-1V4q-4-2-8 1v12"/></svg>知识库</button>
+          <button data-tab="review"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="3" width="12" height="15" rx="2"/><path d="M8 3V2h4v1M7 10l2 2 4-4"/></svg>知识审核<span id="pending-count" hidden></span></button>
+          <button data-tab="history"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8a7.4 7.4 0 1 1 .4 5M2 4v5h5M10 6v5l3 1"/></svg>团队动态</button>
+        </nav>
+        <div class="tools">
+          <button id="sync" title="立即同步（每 30 秒自动同步）"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8a7.3 7.3 0 0 1 13-2l1 2m0-5v5h-5M17 12a7.3 7.3 0 0 1-13 2l-1-2m0 5v-5h5"/></svg><span id="sync-time">同步</span></button>
+          <button id="lock" title="隐藏当前看板，不退出SSO">锁屏</button>
+        </div>
+      </div>
+    </header>
+    <main class="shell content">
+      <div class="heading">
+        <div><h1 id="page-title">任务看板</h1><p id="summary" aria-live="polite"></p></div>
+        <button id="create" class="primary"><span aria-hidden="true">＋</span><span id="create-label">新建任务</span></button>
+      </div>
+      <div class="filters">
+        <div id="kinds" hidden>
+          <button data-kind="all" aria-pressed="true">全部</button><button data-kind="note">知识</button><button data-kind="decision">决策</button><button data-kind="handoff">交接</button>
+        </div>
+        <label class="search"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="8" r="5.8"/><path d="m13 13 5 5"/></svg><input id="search" type="search" aria-label="搜索当前视图" placeholder="搜索标题、内容或 #编号"></label>
+        <select id="filter-role" aria-label="筛选负责角色"></select>
+        <button id="reset" hidden>重置</button>
+      </div>
+      <p id="sync-error" class="alert" role="alert" hidden></p>
+      <div id="results"></div>
+    </main>
+  </div>
+  <dialog id="review-sheet" aria-labelledby="review-heading">
+    <div class="sheet-head">
+      <h2 id="review-heading">审核长期知识</h2><button type="button" id="review-close" aria-label="关闭审核">×</button>
+    </div>
+    <article class="record" id="review-content"></article>
+    <p id="review-error" class="alert" role="alert" hidden></p>
+    <footer id="review-actions" hidden>
+      <button type="button" id="review-reject">驳回归档</button>
+      <button type="button" class="primary" id="review-approve">批准生效</button>
+    </footer>
+  </dialog>
+  <dialog id="sheet" aria-labelledby="sheet-title">
+    <div class="sheet-head">
+      <h2 id="sheet-title"></h2><button id="close" aria-label="关闭" title="关闭">×</button>
+    </div>
+    <section id="detail"></section>
+    <form id="editor" hidden autocomplete="off">
+      <div class="fields">
+        <label>类型<select id="kind"></select></label>
+        <label id="status-label">任务状态<select id="status"></select></label>
+        <label id="link-label">关联任务<select id="task_id"></select></label>
+        <label class="wide">标题 *<input id="title" required maxlength="120" placeholder="简明描述主题或目标"></label>
+        <label id="owner-label"><span>负责角色</span><select id="owner"></select></label>
+        <label>操作角色（留痕）<select id="actor"></select></label>
+        <label class="wide"><span id="body-label">任务说明</span><textarea id="body" rows="6" maxlength="16000"></textarea></label>
+        <label class="wide"><span id="source-label">来源</span><input id="source" maxlength="500" placeholder="会话编号、文件路径或记录出处"></label>
+        <label class="wide"><span id="evidence-label">验证证据</span><textarea id="evidence" rows="3" maxlength="4000" placeholder="验证步骤、结果或可复查的证据"></textarea></label>
+      </div>
+      <p id="save-error" class="alert" role="alert" hidden></p>
+      <section id="conflict" hidden>
+        <h3>已保存的最新版本</h3><div id="latest"></div>
+        <button type="button" id="rebase">已核对，以此版本为基础继续编辑</button>
+      </section>
+      <footer><button type="button" id="cancel">取消</button><button class="primary" id="save">保存</button></footer>
+    </form>
+  </dialog>
+  <div role="status" id="toast" hidden></div>
+</body>
+</html>

@@ -2,6 +2,7 @@ import { execFileSync, spawn as defaultSpawn } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 
 export const TOOL_NAME = 'team_memory'
 export const MODES = Object.freeze(['brief', 'normal', 'deep', 'review', 'resume'])
@@ -20,6 +21,8 @@ const COMMAND_FIELDS = {
   memory_history: new Set(['cmd', 'key']),
   checkpoint_get: new Set(['cmd', 'task_id', 'version']),
   checkpoint_save: new Set(['cmd', 'task_id', 'task_version', 'version', 'item']),
+  stage_save: new Set(['cmd', 'task_id', 'task_version', 'version', 'item', 'experience']),
+  experience_draft: new Set(['cmd', 'task_id', 'task_version', 'version', 'experience']),
 }
 const COMMAND_PREFIX = {
   context: ['context'],
@@ -57,25 +60,64 @@ function isFile(pathname) {
   }
 }
 
+// Check every persisted string, including evidence and topics, before starting any write.
+const CREDENTIAL_MARKERS = [
+  /(?:token|secret|password|passwd|pwd|api[ _-]?key|access[ _-]?key|private[ _-]?key|authorization|cookie|密码|口令|密钥|令牌|凭据)["']?\s*[:=]\s*\S/i,
+  /\bbearer\s+\S+|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|:\/\/[^/\s@]+:[^/\s@]+@/i,
+  /--(?:[\w-]*-)?(?:token|secret|password|passwd|api-key|access-key|private-key)\s+\S+|\bBasic\s+[\w+/]{12,}={0,2}/i,
+  /\b(?:sk-[a-z0-9_-]{12,}|gh[pousr]_[a-z0-9_]{12,}|github_pat_[a-z0-9_]+|xox[baprs]-[a-z0-9-]+|AKIA[A-Z0-9]{16}|eyJ[\w-]+\.[\w-]+\.[\w-]+)/i,
+  /[a-f0-9]{64}/i, // Includes the client's raw session credential.
+]
+const PLACEHOLDER = /^(?:none|n\/?a|null|nil|unknown|todo|tbd|pending|placeholder|暂无|无|未提供|待定|待补充|待补|占位(?:符)?)$/i
+
 function textPresent(value, limit = 1500) {
-  return typeof value === 'string' && value.trim() !== '' && value.length <= limit
+  if (typeof value !== 'string' || value.length > limit || !value.trim() ||
+      /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]/u.test(value)) return false
+  const normalized = value.normalize('NFKC').replace(/\p{Cf}/gu, '')
+  return normalized.trim() !== '' && !CREDENTIAL_MARKERS.some(pattern => pattern.test(normalized))
+}
+
+function evidence(value) {
+  const anchor = value.normalize('NFKC').replace(/\p{Cf}/gu, '').replace(/^[\p{P}\p{S}\s]+|[\p{P}\p{S}\s]+$/gu, '')
+  return /[\p{L}\p{N}]/u.test(anchor) && !PLACEHOLDER.test(anchor)
+}
+
+const EXPERIENCE_PROPERTIES = {
+  title: { type: 'string', minLength: 1, maxLength: 120 },
+  body: { type: 'string', minLength: 1, maxLength: 1200 },
+  topics: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string', minLength: 1, maxLength: 48 } },
+  applicability: { type: 'string', minLength: 1, maxLength: 500 },
+}
+
+function experienceItem(value) {
+  if (!object(value) || Object.keys(value).length !== Object.keys(EXPERIENCE_PROPERTIES).length) return false
+  const concise = (text, limit) => textPresent(text, limit) && !/```|~~~|(?:^|\n)\s*>/.test(text) &&
+    text.split(/\r\n?|\n/).length <= 12
+  for (const [field, schema] of Object.entries(EXPERIENCE_PROPERTIES)) {
+    if (!Object.hasOwn(value, field)) return false
+    const part = value[field]
+    if (field === 'topics') {
+      if (!Array.isArray(part) || part.length < schema.minItems || part.length > schema.maxItems ||
+          !Array.from(part).every(topic => concise(topic, schema.items.maxLength))) return false
+    } else if (!concise(part, schema.maxLength)) return false
+  }
+  return true
 }
 
 function stringList(value) {
   return Array.isArray(value) && value.length <= 32 &&
-    value.every(item => textPresent(item, 500))
+    Array.from(value).every(item => textPresent(item, 500))
 }
 
 function checkpointItem(value) {
   if (!object(value) || Object.keys(value).some(key => !CHECKPOINT_FIELDS.has(key))) return false
+  if (!['objective', 'next_action', 'completed', 'constraints', 'artifacts'].every(key => Object.hasOwn(value, key))) return false
   if (!textPresent(value.objective) || !textPresent(value.next_action)) return false
   if (Object.hasOwn(value, 'in_progress') && !textPresent(value.in_progress)) return false
-  if (!Object.hasOwn(value, 'completed') || !Object.hasOwn(value, 'constraints') ||
-      !stringList(value.completed) || !stringList(value.constraints)) return false
-  if (!Array.isArray(value.artifacts) || value.artifacts.length === 0 || !stringList(value.artifacts)) return false
   for (const name of CHECKPOINT_LISTS) {
     if (Object.hasOwn(value, name) && !stringList(value[name])) return false
   }
+  if (!value.artifacts.some(evidence)) return false
   try {
     return Buffer.byteLength(JSON.stringify(value), 'utf8') <= ITEM_LIMIT
   } catch {
@@ -114,8 +156,9 @@ export function normalizeArguments(input) {
     result.key = input.key
   }
   if (Object.hasOwn(input, 'version')) {
-    const minimum = input.cmd === 'checkpoint_save' ? 0 : 1
-    if (!Number.isSafeInteger(input.version) || input.version < minimum) return undefined
+    const minimum = fields.has('item') ? 0 : 1
+    if (!Number.isSafeInteger(input.version) || input.version < minimum ||
+        (fields.has('item') && input.version === Number.MAX_SAFE_INTEGER)) return undefined
     result.version = input.version
   }
   if (Object.hasOwn(input, 'owner')) {
@@ -126,15 +169,19 @@ export function normalizeArguments(input) {
     if (!LIFECYCLES.includes(input.lifecycle)) return undefined
     result.lifecycle = input.lifecycle
   }
-  if (Object.hasOwn(input, 'item')) {
-    if (input.cmd !== 'checkpoint_save' || !checkpointItem(input.item)) return undefined
+  if (fields.has('item')) {
+    if (!Object.hasOwn(input, 'item') || !checkpointItem(input.item)) return undefined
     result.item = input.item
   }
+  if (Object.hasOwn(input, 'experience')) {
+    if (!experienceItem(input.experience)) return undefined
+    const { title, body, topics, applicability } = input.experience
+    result.experience = { title, body, topics: [...topics], applicability }
+  }
+  if (input.cmd === 'experience_draft' && !result.experience) return undefined
   if ((input.cmd === 'memory_get' || input.cmd === 'memory_history') && !Object.hasOwn(input, 'key')) return undefined
-  if ((input.cmd === 'checkpoint_get' || input.cmd === 'checkpoint_save') &&
-      !Object.hasOwn(input, 'task_id')) return undefined
-  if (input.cmd === 'checkpoint_save' &&
-      (!Object.hasOwn(input, 'task_version') || !Object.hasOwn(input, 'version') || !Object.hasOwn(input, 'item'))) return undefined
+  if ((input.cmd === 'checkpoint_get' || fields.has('task_version')) && !result.task_id) return undefined
+  if (fields.has('task_version') && (!result.task_version || result.version === undefined)) return undefined
   return result
 }
 
@@ -312,6 +359,67 @@ function validResult(request, result, role) {
   return false
 }
 
+function clientError(error, writing) {
+  if (error?.status === 403) return new Error('Team memory denied this request (403).')
+  if (error?.status === 404) return new Error('Team memory record was not found (404).')
+  if (error?.status === 409) return new Error('Team memory conflict (409). Re-read the current state before retrying.')
+  if (error?.status === 400) return new Error('Team memory rejected the request (400).')
+  if (writing) return new Error('Team memory write outcome is unknown. Re-read the task and checkpoint before retrying.')
+  return new Error('Team memory is unavailable. Check this session\'s V5Flash role authorization and the local SSH channel.')
+}
+
+async function verifyCheckpoint(request, role, call) {
+  const { task_id, task_version, version } = request
+  // Never select a historical version. Context must independently show the same current checkpoint.
+  const matches = cp => object(cp) && cp.role === role && cp.task_id === task_id &&
+    cp.version === version && cp.based_on_task_version === task_version
+  const latest = await call({ cmd: 'checkpoint_get', task_id })
+  if (!matches(latest) || !stringList(latest.artifacts) || !latest.artifacts.some(evidence)) {
+    throw new Error('Latest checkpoint or evidence does not match. Re-read checkpoint_get; no draft attempted.')
+  }
+  const { task, checkpoint } = await call({ cmd: 'context', task_id })
+  if (!object(task) || task.id !== task_id || task.owner !== role || task.version !== task_version ||
+      !textPresent(task.status) || task.status === 'done' || !matches(checkpoint)) {
+    throw new Error('Task or checkpoint changed. Re-read context; no draft attempted.')
+  }
+}
+
+async function saveStage(request, role, call, run) {
+  const { task_id, task_version, version, experience } = request
+  const retry = request.cmd === 'experience_draft'
+  const key = `${role}:task-${task_id}-v${task_version}`
+  if (experience && !KEY_PATTERN.test(key)) throw new Error('Invalid team memory draft key for this role and task.')
+  let cpVersion = version
+  if (retry) {
+    await verifyCheckpoint(request, role, call)
+  } else {
+    const cp = await call({ cmd: 'checkpoint_save', task_id, task_version, version, item: request.item })
+    cpVersion = cp.version
+  }
+  const checkpoint = { status: retry ? 'verified' : 'confirmed', version: cpVersion }
+  const result = { role, task_id, task_version, checkpoint }
+  if (!experience) return { ...result, experience: { status: 'not_requested' } }
+
+  const item = {
+    kind: 'experience', owner: role, lifecycle: 'draft', confidence: 'proposed', scope: 'project',
+    task_id, ...experience, source: [`hub:task:${task_id}@${task_version}`, `checkpoint:${task_id}:${role}@${cpVersion}`],
+  }
+  try {
+    // Create-only, even on explicit retry: one draft per role and task revision, never update or publish.
+    const row = await run(['memory', 'save', key, '--version=0'], JSON.stringify(item))
+    if (!object(row) || row.key !== key || row.version !== 1 || row.actor !== role ||
+        !Object.keys(item).every(field => isDeepStrictEqual(row[field], item[field]))) {
+      throw new Error('Unexpected draft response.')
+    }
+    return { ...result, experience: { status: 'confirmed', key, version: row.version } }
+  } catch (error) {
+    return { ...result, experience: {
+      status: 'unconfirmed', key, error: clientError(error, true).message,
+      next_action: 'Do not repeat the checkpoint. Check memory_get by key. Only if absent (404), use experience_draft with the confirmed checkpoint version.',
+    } }
+  }
+}
+
 export function createMemoryTool({
   role,
   sessionId,
@@ -320,11 +428,18 @@ export function createMemoryTool({
   lifetime = new AbortController().signal,
   spawnImpl = defaultSpawn,
   writeEnabled = false,
+  stageRoles,
 }) {
-  const commands = writeEnabled ? [...READ_COMMANDS, 'checkpoint_save'] : [...READ_COMMANDS]
-  const writeNote = writeEnabled
-    ? ' checkpoint_save is enabled and stores a persistent checkpoint for this role; check the task and checkpoint versions before using it.'
-    : ' This installation is read-only: no write command is available.'
+  const stageEnabled = writeEnabled === true && Array.isArray(stageRoles) && stageRoles.includes(role)
+  const checkpointEnabled = stageEnabled || (writeEnabled === true && stageRoles === undefined)
+  const commands = [...READ_COMMANDS]
+  if (checkpointEnabled) commands.push('checkpoint_save')
+  if (stageEnabled) commands.push('stage_save', 'experience_draft')
+  const writeNote = checkpointEnabled
+    ? ' checkpoint_save persists your checkpoint. Check task and checkpoint versions first. Never store credentials.' +
+      (stageEnabled ? ' stage_save saves a checkpoint, then optionally creates one proposed draft per role and task version, never publishes. Check both statuses. Use experience_draft only for a missing draft after memory_get returns 404; it verifies the latest checkpoint without rewriting it.' : '')
+    : ' Read-only for this role.'
+  let writeInProgress = false
   return {
     name: TOOL_NAME,
     host: 'independent',
@@ -334,36 +449,46 @@ export function createMemoryTool({
       properties: {
         cmd: {
           type: 'string',
-          enum: commands,
-          description: 'Read operation to perform, or checkpoint_save to store a checkpoint when enabled.',
+          enum: [...commands],
         },
         task_id: {
           type: 'integer',
           minimum: 1,
-          description: 'Existing task ID for context, resume, checkpoint_get, or checkpoint_save; required for the checkpoint operations.',
+          description: 'Existing task ID. Optional for context or resume; required for checkpoint_get and all writes.',
         },
-        task_version: {
-          type: 'integer',
-          minimum: 1,
-          description: 'Current task version from context or resume; required for checkpoint_save.',
-        },
-        item: {
-          type: 'object',
-          description: 'Checkpoint payload for checkpoint_save. Required: objective, completed, constraints, artifacts, next_action. Optional: in_progress, failed_attempts, blockers, unverified.',
-          properties: {
-            objective: { type: 'string' },
-            in_progress: { type: 'string' },
-            next_action: { type: 'string' },
-            completed: { type: 'array', items: { type: 'string' } },
-            constraints: { type: 'array', items: { type: 'string' } },
-            artifacts: { type: 'array', items: { type: 'string' } },
-            failed_attempts: { type: 'array', items: { type: 'string' } },
-            blockers: { type: 'array', items: { type: 'string' } },
-            unverified: { type: 'array', items: { type: 'string' } },
+        ...(checkpointEnabled ? {
+          task_version: {
+            type: 'integer',
+            minimum: 1,
+            description: 'Current task version from context or resume; required for all writes.',
           },
-          required: ['objective', 'completed', 'constraints', 'artifacts', 'next_action'],
-          additionalProperties: false,
-        },
+          item: {
+            type: 'object',
+            description: 'Required when saving a checkpoint. Include real evidence references in artifacts, not placeholders.',
+            properties: {
+              objective: { type: 'string' },
+              in_progress: { type: 'string' },
+              next_action: { type: 'string' },
+              completed: { type: 'array', items: { type: 'string' } },
+              constraints: { type: 'array', items: { type: 'string' } },
+              artifacts: { type: 'array', minItems: 1, items: { type: 'string' } },
+              failed_attempts: { type: 'array', items: { type: 'string' } },
+              blockers: { type: 'array', items: { type: 'string' } },
+              unverified: { type: 'array', items: { type: 'string' } },
+            },
+            required: ['objective', 'completed', 'constraints', 'artifacts', 'next_action'],
+            additionalProperties: false,
+          },
+        } : {}),
+        ...(stageEnabled ? {
+          experience: {
+            type: 'object',
+            description: 'Optional for stage_save; required for experience_draft (omit item). Distill a reusable lesson and when it applies, not raw logs or copied text.',
+            properties: structuredClone(EXPERIENCE_PROPERTIES),
+            required: Object.keys(EXPERIENCE_PROPERTIES),
+            additionalProperties: false,
+          },
+        } : {}),
         mode: {
           type: 'string',
           enum: MODES,
@@ -383,8 +508,10 @@ export function createMemoryTool({
         },
         version: {
           type: 'integer',
-          minimum: 0,
-          description: 'Optional record version for memory_get or checkpoint_get. For checkpoint_save, use 0 for a new checkpoint or the latest checkpoint version to replace it.',
+          minimum: checkpointEnabled ? 0 : 1,
+          description: 'Optional record version for memory_get or checkpoint_get.' +
+            (checkpointEnabled ? ' To save a checkpoint use 0 for new or its latest version to replace it.' : '') +
+            (stageEnabled ? ' For experience_draft use the confirmed latest checkpoint version (>=1).' : ''),
         },
         owner: {
           type: 'string',
@@ -411,36 +538,39 @@ export function createMemoryTool({
     timeoutMs: TOOL_TIMEOUT_MS,
     isConcurrencySafe: args => {
       const request = normalizeArguments(args)
-      return request !== undefined && request.cmd !== 'checkpoint_save'
+      return request !== undefined && READ_COMMANDS.includes(request.cmd)
     },
     async execute(args, exec) {
       const request = normalizeArguments(args)
       if (!request) throw new Error('Invalid team_memory arguments.')
-      const session = exec.agent?.id
-      if (session !== sessionId || lifetime.aborted) throw new Error('Team memory is not available for this session.')
-      if (request.cmd === 'checkpoint_save' && !writeEnabled) {
-        throw new Error('Team memory checkpoint writing is disabled by plugin configuration.')
+      if (!sessionId || exec.agent?.id !== sessionId || lifetime.aborted) {
+        throw new Error('Team memory is not available for this session.')
       }
-      const signals = [exec.signal, lifetime, AbortSignal.timeout(CLIENT_TIMEOUT_MS)].filter(Boolean)
+      if (!commands.includes(request.cmd)) throw new Error('Team memory writing is disabled by plugin configuration.')
+      const writing = !READ_COMMANDS.includes(request.cmd)
+      if (writing && writeInProgress) throw new Error('A team memory write is already in progress.')
+      // All subprocesses share one deadline, leaving time to report partial success before the host timeout.
+      const signal = AbortSignal.any([exec.signal, lifetime, AbortSignal.timeout(CLIENT_TIMEOUT_MS)].filter(Boolean))
+      const run = (argv, input = '') => runMemoryClient({ pythonPath, clientPath, sessionId, argv, input, signal }, spawnImpl)
+      const call = async operation => {
+        try {
+          const result = await run(clientArguments(operation), operation.item ? JSON.stringify(operation.item) : '')
+          if (!validResult(operation, result, role)) {
+            throw new Error('Unexpected team memory response.')
+          }
+          return result
+        } catch (error) {
+          throw clientError(error, operation.cmd === 'checkpoint_save')
+        }
+      }
+      if (writing) writeInProgress = true
       try {
-        const result = await runMemoryClient({
-          pythonPath, clientPath, sessionId, argv: clientArguments(request),
-          input: request.cmd === 'checkpoint_save' ? JSON.stringify(request.item) : '',
-          signal: AbortSignal.any(signals),
-        }, spawnImpl)
-        if (!validResult(request, result, role)) {
-          throw new Error('Unexpected team memory response.')
+        if (request.cmd === 'stage_save' || request.cmd === 'experience_draft') {
+          return await saveStage(request, role, call, run)
         }
-        return result
-      } catch (error) {
-        if (error?.status === 403) throw new Error('Team memory denied this request (403).')
-        if (error?.status === 404) throw new Error('Team memory record was not found (404).')
-        if (error?.status === 409) throw new Error('Team memory conflict (409). Re-read the current state before retrying.')
-        if (error?.status === 400) throw new Error('Team memory rejected the request (400).')
-        if (request.cmd === 'checkpoint_save') {
-          throw new Error('Team memory write outcome is unknown. Re-read the task and checkpoint before retrying.')
-        }
-        throw new Error('Team memory is unavailable. Check this session\'s V5Flash role authorization and the local SSH channel.')
+        return await call(request)
+      } finally {
+        if (writing) writeInProgress = false
       }
     },
   }
@@ -462,7 +592,7 @@ export function mount(ctx, config = {}) {
     dispose = agent.ctx.effect(() => {
       const unregister = agent.ctx.tools.register(createMemoryTool({
         role, sessionId: agent.id, clientPath: options.clientPath,
-        pythonPath: options.pythonPath, lifetime: lifetime.signal, writeEnabled,
+        pythonPath: options.pythonPath, lifetime: lifetime.signal, writeEnabled, stageRoles: config?.stageRoles,
       }))
       return () => {
         lifetime.abort()
@@ -489,4 +619,5 @@ export function mount(ctx, config = {}) {
       ctx.logger?.warn?.('v5flash-team-memory: could not register team_memory for an agent')
     }
   }
+  return { roles, options }
 }

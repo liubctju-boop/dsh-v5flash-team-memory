@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0 — 2026-12-28
+
+- Add opt-in bounded recall for a single dispatched or explicitly numbered task, respecting review filters and invalid checkpoints.
+- Restrict all writes by role when `stageRoles` is specified. Add `stage_save` and `experience_draft` with version-pinned sources, explicit partial results and no automatic retries or approval.
+- Support a private, client- and profile-bound rollout policy. Keep no-config installs read-only.
+- Provide an optional, separately deployed review board in the source repository. Only the configured SSO owner can inspect evidence and approve or archive a specific draft version. No approval command is added to the plugin or role RPC.
+
 ## 1.2.0 — 2026-12-27
 
 - Adds optional `checkpoint_save` support. It is hidden from the tool schema and rejected unless the plugin config explicitly sets `writeEnabled: true`.
